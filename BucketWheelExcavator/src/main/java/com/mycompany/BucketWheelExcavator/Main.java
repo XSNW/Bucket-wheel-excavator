@@ -19,6 +19,7 @@ public class Main {
               4: PngRefiner (takes pngs and normalizes brightness to see darkened or lightened images)
               5: WavRefiner (takes wavs and produces spectrograms of them
               6: Unzip (unzips a bunch of zipped folders into one folder, naming them to prevent collisions)
+              7: BoxAdder (takes svgs and adds a box to them to increase the costume size)
               """);
 
         boolean succeeded = false;
@@ -75,6 +76,16 @@ public class Main {
                     print("Please enter a file path to store to.");
                     a[1] = scanner.nextLine();
                     Unzip.main(a);
+                }
+                case 7 -> {
+                    print("BoxAdder selected. Please enter a file path to take from.");
+                    String[] a = new String[3];
+                    a[0] = scanner.nextLine();
+                    print("Please enter a file path to store to.");
+                    a[1] = scanner.nextLine();
+                    print("Please enter a desired box size (max that works with scratch is about 8000).");
+                    a[2] = scanner.nextLine();
+                    BoxAdder.main(a);
                 }
                 default ->
                     print("Selection index was out of bounds. Please retry running the program.");
