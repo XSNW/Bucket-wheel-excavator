@@ -8,9 +8,12 @@ package com.mycompany.BucketWheelExcavator;
  *
  * uses text from http://gwicks.net/dictionaries.htm
  */
+import java.io.BufferedReader;
+import java.io.FileNotFoundException;
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -44,7 +47,7 @@ public class VigenereCracker {
         printHelp();
 
         String ciphertext = args[0];
-        Set<String> dictionary = loadDictionary(Path.of("src\\main\\resources\\english3.txt"));
+        Set<String> dictionary = loadDictionary();
         if (dictionary.isEmpty()) {
             System.err.println("english3.txt is missing or empty.");
             return;
@@ -110,15 +113,26 @@ The search checks lowercase keys up to 20.
     in the current directory.""");
     }
 
-    private static Set<String> loadDictionary(Path path) throws IOException {
-        Set<String> words = new HashSet<>();
-        for (String line : Files.readAllLines(path)) {
-            String word = line.trim().toLowerCase(Locale.ROOT);
-            if (!word.isEmpty()) {
-                words.add(word);
+    private static Set<String> loadDictionary() throws IOException {
+        try (InputStream in
+                = VigenereCracker.class.getResourceAsStream("/english3.txt")) {
+            if (in == null) {
+                throw new FileNotFoundException("Could not find /english3.txt");
             }
+
+            Set<String> words = new HashSet<>();
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(in, StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    String word = line.trim().toLowerCase(Locale.ROOT);
+                    if (!word.isEmpty()) {
+                        words.add(word);
+                    }
+                }
+            }
+            return words;
         }
-        return words;
     }
 
     private static void searchKeys(
