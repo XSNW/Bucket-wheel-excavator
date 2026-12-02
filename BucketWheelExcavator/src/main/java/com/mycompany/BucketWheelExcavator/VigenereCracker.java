@@ -17,6 +17,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class VigenereCracker {
 
@@ -24,6 +26,19 @@ public class VigenereCracker {
     private static final int MAX_KEY_LENGTH = 20; // Increase cautiously: 26^5 = 11,881,376
     private static final int TOP_RESULTS = 100;
     private static final String ALPHABET = "abcdefghijklmnopqrstuvwxyz";
+    private static final AtomicBoolean highscoreMode = new AtomicBoolean(false);
+    private static final AtomicInteger bestScore = new AtomicInteger(-1);
+
+    private enum KeySource {
+        BRUTE_FORCE,
+        MUTATOR
+        // Add another source here later, e.g. GENETIC_SEARCH
+    }
+
+    private record BestCandidate(String key, KeySource source) {}
+
+    private static final AtomicReference<BestCandidate> bestCandidate
+            = new AtomicReference<>();
 
     private static final class Result {
 
@@ -54,16 +69,63 @@ public class VigenereCracker {
         }
 
         List<Result> results = Collections.synchronizedList(new ArrayList<>());
-        ExecutorService executor = Executors.newSingleThreadExecutor();
 
-        executor.submit(() -> {
-            for (int length = 1; length <= MAX_KEY_LENGTH; length++) {
-                searchKeys(new char[length], 0, ciphertext, dictionary, results, stopSearch);
-                System.out.println("Finished searching keys of length " + length);
+        int threadCount = Math.max(1, Runtime.getRuntime().availableProcessors() - 1);
+        ExecutorService executor = Executors.newFixedThreadPool(threadCount);
+
+        Thread mutator = new Thread(
+                () -> mutateBestKey(ciphertext, dictionary, results, highscoreMode),
+                "key-mutator");
+        mutator.start();
+
+        Thread coordinator = new Thread(() -> {
+            try {
+                for (int length = 1;
+                        length <= MAX_KEY_LENGTH && !stopSearch.get();
+                        length++) {
+
+                    List<Future<?>> tasks = new ArrayList<>();
+
+                    // Split this key length into 26 searches, one per first letter.
+                    for (char first : ALPHABET.toCharArray()) {
+                        if (stopSearch.get()) {
+                            break;
+                        }
+
+                        final int keyLength = length;
+                        final char firstLetter = first;
+
+                        tasks.add(executor.submit(() -> {
+                            char[] key = new char[keyLength];
+                            key[0] = firstLetter;
+                            searchKeys(key, 1, ciphertext, dictionary, results,
+                                    stopSearch, highscoreMode, bestScore);
+                        }));
+                    }
+
+                    for (Future<?> task : tasks) {
+                        if (stopSearch.get()) {
+                            break;
+                        }
+                        task.get();
+                    }
+
+                    if (!stopSearch.get()) {
+                        System.out.println("Finished searching keys of length " + length);
+                    }
+                }
+
+                if (!stopSearch.get()) {
+                    System.out.println("Search complete.");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (ExecutionException e) {
+                System.err.println("Search failed: " + e.getCause());
             }
-            System.out.println("Search complete.");
-        });
-        executor.shutdown();
+        }, "search-coordinator");
+
+        coordinator.start();
 
         // An empty line prints the next highest-ranked result.
         // Type a key to decrypt directly. Type "quit" to exit.
@@ -78,14 +140,20 @@ public class VigenereCracker {
 
             String line = input.nextLine().trim();
             if (line.equalsIgnoreCase("quit")) {
+                stopSearch(executor, coordinator, mutator);
                 break;
-            }
-            if (line.equalsIgnoreCase("help")) {
-                printHelp();
-            }
 
-            if (!line.isEmpty()) {
+            } else if (line.equalsIgnoreCase("help")) {
+                printHelp();
+
+            } else if (line.equalsIgnoreCase("highscore")) {
+                boolean enabled = !highscoreMode.get();
+                highscoreMode.set(enabled);
+                System.out.println("High-score output " + (enabled ? "enabled." : "disabled."));
+
+            } else if (!line.isEmpty()) {
                 System.out.println(decrypt(ciphertext, line));
+
             } else {
                 Result next = nextUnshownResult(results, shownKeys);
                 if (next == null) {
@@ -98,19 +166,24 @@ public class VigenereCracker {
             }
         }
 
-        executor.shutdownNow();
+        stopSearch(executor, coordinator, mutator);
+
     }
 
     private static void printHelp() {
         System.out.println("""
+                           
+                           
 Commands while running:
-    Press Enter   Show the highest-ranked result not shown yet
-    Type a key    Decrypt the ciphertext with that key
-    Type quit    Stop the search and exit
+    Press Enter     Show the highest-ranked result not shown yet
+    Type a key      Decrypt the ciphertext with that key
+    Type quit       Stop the search and exit
+    Type highscore  Toggles whether to print better keys automatically
                                    
 The search checks lowercase keys up to 20.
     It reads its newline-separated word list from "src\\main\\resources\\english3.txt"
     in the current directory.""");
+
     }
 
     private static Set<String> loadDictionary() throws IOException {
@@ -137,7 +210,9 @@ The search checks lowercase keys up to 20.
 
     private static void searchKeys(
             char[] key, int position, String ciphertext,
-            Set<String> dictionary, List<Result> results, AtomicBoolean stop) {
+            Set<String> dictionary, List<Result> results,
+            AtomicBoolean stop, AtomicBoolean highscoreMode,
+            AtomicInteger bestScore) {
 
         if (stop.get() || Thread.currentThread().isInterrupted()) {
             return;
@@ -147,6 +222,21 @@ The search checks lowercase keys up to 20.
             String candidateKey = new String(key);
             String plaintext = decrypt(ciphertext, candidateKey);
             int score = countDictionaryWords(plaintext, dictionary);
+
+            int previousBest = bestScore.getAndUpdate(
+                    previous -> Math.max(previous, score));
+
+            if (score > previousBest) {
+                bestCandidate.set(new BestCandidate(candidateKey, KeySource.BRUTE_FORCE));
+
+                if (highscoreMode.get()) {
+                    synchronized (System.out) {
+                        System.out.printf(
+                                "%nBrute force found new high score! Key: %s | Dictionary words: %d%n%s%n",
+                                candidateKey, score, plaintext);
+                    }
+                }
+            }
 
             synchronized (results) {
                 results.add(new Result(candidateKey, plaintext, score));
@@ -160,7 +250,7 @@ The search checks lowercase keys up to 20.
 
         for (int i = 0; i < ALPHABET.length(); i++) {
             key[position] = ALPHABET.charAt(i);
-            searchKeys(key, position + 1, ciphertext, dictionary, results, stop);
+            searchKeys(key, position + 1, ciphertext, dictionary, results, stop, highscoreMode, bestScore);
         }
     }
 
@@ -208,4 +298,172 @@ The search checks lowercase keys up to 20.
         }
         return output.toString();
     }
+
+    private static void mutateBestKey(
+            String ciphertext,
+            Set<String> dictionary,
+            List<Result> results,
+            AtomicBoolean highscoreMode) {
+
+        BestCandidate lastCandidate = null;
+        String seed = "";
+
+        while (!stopSearch.get() && !Thread.currentThread().isInterrupted()) {
+            BestCandidate current = bestCandidate.get();
+
+            if (current == null) {
+                try {
+                    Thread.sleep(100);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                continue;
+            }
+
+            if (!current.equals(lastCandidate)) {
+                lastCandidate = current;
+
+                seed = switch (current.source()) {
+                    case BRUTE_FORCE ->
+                        current.key() + current.key();
+                    case MUTATOR ->
+                        current.key();
+                };
+            }
+
+            char[] candidate = seed.toCharArray();
+            boolean improved = false;
+
+            for (int blockSize = 1;
+                    blockSize <= candidate.length && !stopSearch.get();
+                    blockSize++) {
+
+                improved = tryBlockMutations(
+                        candidate, blockSize, ciphertext, dictionary, results,
+                        highscoreMode);
+
+                if (blockSize >= 4) {
+                    System.out.printf("Mutator: checked blocks of size %d | Seed: %s%n",
+        blockSize, seed);
+
+                }
+
+                // A new best was found while this seed was being tested.
+                if (!lastCandidate.equals(bestCandidate.get())) {
+                    break;
+                }
+
+                if (improved) {
+                    break;
+                }
+            }
+
+            if (!improved && lastCandidate.equals(bestCandidate.get())) {
+                try {
+                    Thread.sleep(100);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+        }
+    }
+
+    private static boolean tryBlockMutations(
+            char[] candidate,
+            int blockSize,
+            String ciphertext,
+            Set<String> dictionary,
+            List<Result> results,
+            AtomicBoolean highscoreMode) {
+
+        if (stopSearch.get() || Thread.currentThread().isInterrupted()) {
+            return false;
+        }
+
+        // We slide a window of size 'blockSize' across the key
+        for (int i = 0; i <= candidate.length - blockSize; i++) {
+            char[] originalBlock = new char[blockSize];
+            System.arraycopy(candidate, i, originalBlock, 0, blockSize);
+
+            // Recursively try all combinations for this specific block
+            if (mutateBlock(
+                    candidate, i, 0, blockSize, ciphertext, dictionary, results,
+                    highscoreMode)) {
+
+                // Restore the block before returning true
+                System.arraycopy(originalBlock, 0, candidate, i, blockSize);
+                return true;
+            }
+
+            // Restore the block for the next sliding window position
+            System.arraycopy(originalBlock, 0, candidate, i, blockSize);
+        }
+
+        return false;
+    }
+
+    private static boolean mutateBlock(
+            char[] candidate,
+            int offset,
+            int blockPos,
+            int blockSize,
+            String ciphertext,
+            Set<String> dictionary,
+            List<Result> results,
+            AtomicBoolean highscoreMode) {
+
+        if (blockPos == blockSize) {
+            String key = new String(candidate);
+            int score = countDictionaryWords(decrypt(ciphertext, key), dictionary);
+
+            int previousBest = bestScore.getAndUpdate(
+                    previous -> Math.max(previous, score));
+
+                       if (score > previousBest) {
+                bestCandidate.set(new BestCandidate(key, KeySource.MUTATOR));
+
+                synchronized (results) {
+                    results.add(new Result(key, decrypt(ciphertext, key), score));
+                    results.sort(Comparator.comparingInt((Result r) -> r.score).reversed());
+                    if (results.size() > TOP_RESULTS) {
+                        results.remove(results.size() - 1);
+                    }
+                }
+
+                if (highscoreMode.get()) {
+                    synchronized (System.out) {
+                        System.out.printf(
+                                "%nMutator found new high score! Key: %s | Dictionary words: %d%n%s%n",
+                                key, score, decrypt(ciphertext, key));
+                    }
+                }
+
+                return true;
+            }
+            return false;
+        }
+
+        for (int i = 0; i < ALPHABET.length(); i++) {
+            candidate[offset + blockPos] = ALPHABET.charAt(i);
+            if (mutateBlock(candidate, offset, blockPos + 1, blockSize, ciphertext, dictionary, results, highscoreMode)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static void stopSearch(
+            ExecutorService executor,
+            Thread coordinator,
+            Thread mutator) {
+
+        stopSearch.set(true);
+        executor.shutdownNow();
+        coordinator.interrupt();
+        mutator.interrupt();
+    }
+
 }
