@@ -20,6 +20,7 @@ public class Main {
               5: WavRefiner (takes wavs and produces spectrograms of them
               6: Unzip (unzips a bunch of zipped folders into one folder, naming them to prevent collisions)
               7: BoxAdder (takes svgs and adds a box to them to increase the costume size)
+              8: ImagesToPdf (takes jpegs or jpgs and adds them in aplhabetical order to a pdf)
               """);
 
         boolean succeeded = false;
@@ -46,34 +47,34 @@ public class Main {
                     VigenereCracker.main(a);
                 }
                 case 3 -> {
-                    print("ExtractPngs selected. Please enter a file path to take from.");
+                    print("ExtractPngs selected. Please enter a folder path to take from.");
                     String[] a = new String[2];
                     a[0] = scanner.nextLine();
-                    print("Please enter a file path to store to.");
+                    print("Please enter a file folder to store to.");
                     a[1] = scanner.nextLine();
                     ExtractPngs.main(a);
                 }
                 case 4 -> {
-                    print("PngRefiner selected. Please enter a file path to take from.");
+                    print("PngRefiner selected. Please enter a folder path to take from.");
                     String[] a = new String[2];
                     a[0] = scanner.nextLine();
-                    print("Please enter a file path to store to.");
+                    print("Please enter a folder path to store to.");
                     a[1] = scanner.nextLine();
                     PngRefiner.main(a);
                 }
                 case 5 -> {
-                    print("WavRefiner selected. Please enter a file path to take from.");
+                    print("WavRefiner selected. Please enter a folder path to take from.");
                     String[] a = new String[2];
                     a[0] = scanner.nextLine();
-                    print("Please enter a file path to store to.");
+                    print("Please enter a folder path to store to.");
                     a[1] = scanner.nextLine();
                     WavRefiner.main(a);
                 }
                 case 6 -> {
-                    print("Unzip selected. Please enter a file path to take from.");
+                    print("Unzip selected. Please enter a folder path to take from.");
                     String[] a = new String[2];
                     a[0] = scanner.nextLine();
-                    print("Please enter a file path to store to.");
+                    print("Please enter a folder path to store to.");
                     a[1] = scanner.nextLine();
                     Unzip.main(a);
                 }
@@ -86,6 +87,16 @@ public class Main {
                     print("Please enter a desired box size (max that works with scratch is about 8000).");
                     a[2] = scanner.nextLine();
                     BoxAdder.main(a);
+                }
+                case 8 -> {
+                    print("ImagesToPdf selected. Please enter a folder path to take images from.");
+                    String[] a = new String[3];
+                    a[0] = scanner.nextLine();
+                    print("Please enter a file name for the pdf.");
+                    a[1] = scanner.nextLine();
+                    print("Please enter a folder path to store pdf to.");
+                    a[2] = scanner.nextLine();
+                    ImagesToPdf.main(a);
                 }
                 default ->
                     print("Selection index was out of bounds. Please retry running the program.");
